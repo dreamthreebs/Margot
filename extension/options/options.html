@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<title>Duet-Translator</title>
+<title>Margot</title>
 <link rel="stylesheet" href="options.css">
 </head>
 <body>
@@ -28,6 +28,11 @@
       <label class="chk"><input id="syncScroll" type="checkbox"> <span data-i18n="opt.sync"></span></label>
       <label class="chk" data-i18n-title="opt.strip.title"><input id="stripFrameHeaders" type="checkbox"> <span data-i18n="opt.strip"></span></label>
     </div>
+  </section>
+
+  <section>
+    <h2 data-i18n="opt.appearance"></h2>
+    <div id="appearanceControls"></div>
   </section>
 
   <section>
@@ -83,6 +88,8 @@
 </template>
 <script src="../shared/defaults.js"></script>
 <script src="../shared/i18n.js"></script>
+<script src="../shared/mascots.js"></script>
+<script src="../shared/appearance.js"></script>
 <script src="options.js"></script>
 </body>
 </html>

@@ -38,7 +38,15 @@
     // 开启前先确认引擎可用：没填 Key 就在这里提示，而不是开了分屏才报错
     if (splitState !== 'on' && !qs.ready()) { qs.demandKey(); return; }
     $('toggle').disabled = true;
-    await chrome.runtime.sendMessage({ type: 'toggle', tabId });
+    let result;
+    try { result = await chrome.runtime.sendMessage({ type: 'toggle', tabId }); }
+    catch (e) { result = {error:String(e.message || e)}; }
+    if (result?.error) {
+      $('testOut').className = 'err';
+      $('testOut').textContent = result.error;
+      await refreshToggle();
+      return;
+    }
     if (!qTab) window.close(); else setTimeout(refreshToggle, 300);
   };
   $('more').onclick = (e) => { e.preventDefault(); chrome.runtime.openOptionsPage(); };

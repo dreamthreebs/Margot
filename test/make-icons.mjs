@@ -1,24 +1,38 @@
 // 从 extension/icons/logo.svg（及 16px 简化版 logo-small.svg）渲染扩展图标 PNG；--preview 额外输出预览图
 import { chromium } from 'playwright';
-import { readFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, mkdirSync, existsSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ICONS = resolve(here, '../extension/icons');
-const big = readFileSync(join(ICONS, 'logo.svg'), 'utf8');
-const small = readFileSync(join(ICONS, 'logo-small.svg'), 'utf8');
+// The generated mascot is the source asset; keep its transparent alpha when resizing.
+const mascot = join(ICONS, 'mascot-cat.png');
+const rasterSvg = (data, size) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}"><image width="${size}" height="${size}" href="data:image/png;base64,${data}"/></svg>`;
+const master = existsSync(mascot) ? rasterSvg(readFileSync(mascot).toString('base64'), 128) : null;
+const big = master || readFileSync(join(ICONS, 'logo.svg'), 'utf8');
+const small = master || readFileSync(join(ICONS, 'logo-small.svg'), 'utf8');
 const browser = await chromium.launch({ channel: 'chromium', headless: true });
-const page = await browser.newPage({ deviceScaleFactor: 1 });
+// A fixed canvas avoids small-viewport compositor artifacts on macOS Chromium.
+const page = await browser.newPage({ deviceScaleFactor: 1, viewport: { width: 512, height: 512 } });
 const svgUrl = (s) => 'data:image/svg+xml;base64,' + Buffer.from(s).toString('base64');
 
 for (const size of [16, 32, 48, 128]) {
   const src = size <= 32 ? small : big;   // 32px 及以下用简化版，文字线太细会糊
-  await page.setViewportSize({ width: size, height: size });
   await page.setContent(`<style>html,body{margin:0;background:transparent}</style><img src="${svgUrl(src)}" width="${size}" height="${size}" style="display:block">`);
   await page.locator('img').evaluate((img) => img.decode());
   await page.screenshot({ path: join(ICONS, `icon-${size}.png`), omitBackground: true, clip: { x: 0, y: 0, width: size, height: size } });
   console.log('icon', size);
+}
+
+if (master) {
+  const large = rasterSvg(readFileSync(join(ICONS, 'icon-128.png')).toString('base64'), 128);
+  const compact = rasterSvg(readFileSync(join(ICONS, 'icon-32.png')).toString('base64'), 16);
+  writeFileSync(join(ICONS, 'logo.svg'), large + '\n');
+  writeFileSync(join(ICONS, 'logo-small.svg'), compact + '\n');
+  const shellPath = resolve(here, '../extension/content/shell.js');
+  const shell = readFileSync(shellPath, 'utf8');
+  writeFileSync(shellPath, shell.replace(/^  const LOGO_SVG = .*;$/m, () => '  const LOGO_SVG = ' + JSON.stringify(compact.replace('<svg ', '<svg aria-hidden="true" ')) + ';'));
 }
 
 if (process.argv.includes('--preview')) {
@@ -41,7 +55,7 @@ if (process.argv.includes('--social')) {
       background:linear-gradient(135deg,#f8fafc,#e0ecff);font-family:system-ui,'Segoe UI',sans-serif">
     <img src="${svgUrl(big)}" width="260" height="260">
     <div>
-      <div style="font-size:88px;font-weight:800;color:#0f172a;letter-spacing:-1px">Duet-Translator</div>
+      <div style="font-size:88px;font-weight:800;color:#0f172a;letter-spacing:-1px">Margot</div>
       <div style="font-size:36px;color:#334155;margin-top:14px">Read the web side by side · 对读</div>
       <div style="font-size:26px;color:#64748b;margin-top:22px">Paragraph-aligned sync scrolling · Bring your own LLM</div>
     </div></body>`);

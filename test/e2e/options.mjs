@@ -12,7 +12,7 @@ let fail = 0;
 const check = (ok, msg, x) => { console.log(`${ok ? '  ✔' : '  ✖'} ${msg}${x !== undefined ? '  ' + JSON.stringify(x) : ''}`); if (!ok) fail++; };
 const srv = await startServer(0);
 const dir = mkdtempSync(join(tmpdir(), 'st-opt-'));
-const ctx = await chromium.launchPersistentContext(dir, { channel: 'chromium', headless: true, args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`] });
+const ctx = await chromium.launchPersistentContext(dir, { channel: 'chromium', headless: true, locale: 'en-US', args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`] });
 let [sw] = ctx.serviceWorkers(); if (!sw) sw = await ctx.waitForEvent('serviceworker');
 const id = new URL(sw.url()).host;
 const errs = [];
@@ -27,7 +27,7 @@ check(!!wel, '安装后自动打开引导页');
 if (wel) {
   wel.on('pageerror', (e) => errs.push(String(e)));
   await wel.waitForSelector('#engine option', { state: 'attached' });
-  check(await wel.locator('h1').textContent() === 'Welcome to Duet-Translator', '引导页跟随浏览器语言（英文）');
+  check(await wel.locator('h1').textContent() === 'Welcome to Margot', '引导页跟随浏览器语言（英文）');
   check((await sw.evaluate(async () => (await globalThis.PT.loadSettings()).targetLang)) === 'en', '首次安装：目标语言按浏览器语言设为 en');
   const engines = await wel.locator('#engine option').evaluateAll((os) => os.map((o) => o.value));
   check(engines[0] === 'deepseek' && !engines.includes('mock'), '默认 DeepSeek；Mock 默认隐藏', engines);
@@ -54,6 +54,18 @@ if (wel) {
   for (let i = 0; i < 75 && !RD; i++) { RD = demo.frames().find((f) => f.name().startsWith('__pt:R:')); if (!RD) await sleep(200); }
   check(!!RD, '「试一试」：打开示例页并直接开启对读');
   check(!!RD && await RD.waitForFunction(() => document.body && document.body.innerText.includes('译:'), null, { timeout: 10000 }).then(() => true, () => false), '示例页出现译文');
+  // Typography must be reversible and leave both panes' text intact.
+  const beforePaper = await RD.locator('body').innerText();
+  await demo.locator('pt-split-root #paper').click();
+  for (const frame of demo.frames().filter((f) => /^__pt:[LR]:/.test(f.name()))) {
+    await frame.waitForFunction(() => document.documentElement.hasAttribute('data-duet-paper'));
+  }
+  check(await RD.locator('body').innerText() === beforePaper, '纸感阅读保留译文内容');
+  await demo.locator('pt-split-root #paper').click();
+  for (const frame of demo.frames().filter((f) => /^__pt:[LR]:/.test(f.name()))) {
+    await frame.waitForFunction(() => !document.documentElement.hasAttribute('data-duet-paper'));
+  }
+  check(await demo.locator('pt-split-root #paper').getAttribute('aria-pressed') === 'false', '纸感阅读可关闭并恢复页面样式');
   await demo.close();
   await wel.close();
   await sw.evaluate(() => globalThis.PT.saveSettings({ activeProviderId: 'deepseek' }));
@@ -92,6 +104,32 @@ check(st.activeProviderId === 'deepseek' && p.apiKey === 'sk-fake-for-test' && p
 await page.reload(); await page.waitForSelector('fieldset.prov');
 check(await page.locator('#activeProviderId').inputValue() === 'deepseek', '刷新后设置保持');
 check(errs.length === 0, '设置页无 JS 报错', errs);
+/* Appearance changes must keep drafts and provider credentials intact. */
+console.log('\n[appearance]');
+const draftName = page.locator('fieldset.prov').first().locator('input').first();
+await draftName.fill('unsaved appearance-test draft');
+for (const [theme, radius] of [['mac','9px'],['paper','3px'],['night','8px'],['candy','20px'],['pixel','0px']]) {
+  await page.check(`input[data-appearance-key="uiTheme"][value="${theme}"]`);
+  await page.waitForFunction(t => document.documentElement.dataset.duetTheme === t, theme);
+  check(await page.locator('#save').evaluate(el => getComputedStyle(el).borderRadius) === radius, `主题 ${theme} 更新按钮形状`);
+}
+for (const mascot of ['cat','owl','fox','penguin','capybara','robot']) {
+  await page.check(`input[data-appearance-key="mascot"][value="${mascot}"]`);
+  await page.waitForFunction(m => document.querySelector('.brand img')?.dataset.duetMascot === m, mascot);
+}
+check(await draftName.inputValue() === 'unsaved appearance-test draft', '切换外观不重置未保存的引擎表单');
+const appearanceSaved = await sw.evaluate(async () => (await chrome.storage.local.get('settings')).settings);
+check(appearanceSaved.uiTheme === 'pixel' && appearanceSaved.mascot === 'robot', '主题与图标独立保存');
+check(appearanceSaved.providers.find(p => p.id === 'deepseek').apiKey === 'sk-fake-for-test', '切换外观保留原密钥');
+await page.reload(); await page.waitForSelector('fieldset.prov');
+await page.waitForFunction(() => document.documentElement.dataset.duetTheme === 'pixel');
+check(await page.isChecked('input[data-appearance-key="mascot"][value="robot"]'), '刷新后保留图标选择');
+await page.setViewportSize({width:390,height:820});
+check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), '390px 设置页无横向溢出');
+await page.setViewportSize({width:1280,height:900});
+await page.check('input[data-appearance-key="uiTheme"][value="mac"]');
+await page.check('input[data-appearance-key="mascot"][value="cat"]');
+
 
 /* ---------- 工具栏弹窗：填 Key / 切引擎实时生效 / 开关分屏 ---------- */
 console.log('\n[popup]');
@@ -126,6 +164,25 @@ check(await waitFor(async () => (await pop.locator('#toggle').textContent()).inc
 const R = () => art.frames().find((f) => f.name().startsWith('__pt:R:'));
 await pop.fill('#f-apiKey', 'sk-test');
 check(await waitFor(async () => (await R().evaluate(() => document.body.innerText)).includes('译:')), '在弹窗填入 Key 后，已打开的分屏自动重试并出现译文');
+// The reader's appearance menu changes all open extension surfaces without reloading translation.
+await art.locator('pt-split-root #look').click();
+await art.locator('pt-split-root input[data-appearance-key="uiTheme"][value="night"]').check();
+await art.locator('pt-split-root input[data-appearance-key="mascot"][value="fox"]').check();
+await pop.waitForFunction(() => document.documentElement.dataset.duetTheme === 'night');
+await page.waitForFunction(() => document.documentElement.dataset.duetTheme === 'night');
+await art.waitForFunction(() => document.querySelector('pt-split-root').shadowRoot.querySelector('.brand img').dataset.duetMascot === 'fox');
+check(await art.locator('pt-split-root').getAttribute('data-duet-theme') === 'night', '阅读器主题同步到设置页与弹窗');
+check(await R().evaluate(() => document.body.innerText.includes('译:')), '换主题保留已翻译内容');
+await art.keyboard.press('Escape');
+check(await art.locator('pt-split-root #appearanceMenu').isHidden(), '外观菜单可用 Escape 关闭');
+await pop.locator('.appearance-details summary').click();
+await pop.check('input[data-appearance-key="uiTheme"][value="candy"]');
+await art.waitForFunction(() => document.querySelector('pt-split-root').dataset.duetTheme === 'candy');
+check(await art.locator('pt-split-root #sync').evaluate(el => getComputedStyle(el).borderRadius) === '50%', '勾选框随糖果主题切换为圆形');
+await pop.check('input[data-appearance-key="uiTheme"][value="mac"]');
+await pop.check('input[data-appearance-key="mascot"][value="cat"]');
+await pop.locator('.appearance-details summary').click();
+
 await sw.evaluate(() => globalThis.PT.saveSettings({ devMode: true }));   // 开发者选项打开后 Mock 才出现
 await pop.reload();
 await pop.waitForSelector('#engine option[value="mock"]', { state: 'attached' });
@@ -135,16 +192,16 @@ await pop.click('#test');
 check(await waitFor(async () => (await pop.locator('#testOut').textContent()).startsWith('成功')), '弹窗「测试连接」可用', await pop.locator('#testOut').textContent());
 // 中英切换：弹窗与已打开分屏的顶栏一起切换
 await pop.click('#uiLang button[data-v="en"]');
-check(await waitFor(async () => (await pop.locator('#toggle').textContent()) === 'Close Duet-Translator' && (await pop.locator('#test').textContent()) === 'Test connection'), '弹窗切到英文');
+check(await waitFor(async () => (await pop.locator('#toggle').textContent()) === 'Close Margot' && (await pop.locator('#test').textContent()) === 'Test connection'), '弹窗切到英文');
 check(await waitFor(async () => /paragraphs translated/.test(await status())), '已打开分屏的顶栏同步切到英文', await status());
 const ctxTitle = await sw.evaluate(() => globalThis.PT.t('ctx.menu'));
-check(ctxTitle.startsWith('Duet-Translator:'), '右键菜单文字随之切换', ctxTitle);
+check(ctxTitle.startsWith('Margot:'), '右键菜单文字随之切换', ctxTitle);
 await pop.click('#uiLang button[data-v="zh"]');
 check(await waitFor(async () => /已翻译/.test(await status()) && (await pop.locator('#toggle').textContent()) === '关闭对读'), '切回中文');
 await pop.click('#toggle');
 check(await waitFor(async () => !(await art.evaluate(() => !!document.querySelector('pt-split-root')))), '弹窗按钮关闭分屏');
 await pop.selectOption('#engine', 'deepseek');
-await pop.setViewportSize({ width: 348, height: 470 });
+await pop.setViewportSize({ width: 368, height: 600 });
 for (const l of ['en', 'zh']) {
   await pop.click(`#uiLang button[data-v="${l}"]`);
   await new Promise((r) => setTimeout(r, 400));

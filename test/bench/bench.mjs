@@ -462,7 +462,7 @@ for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { if (!fini
 
 const t0 = Date.now();
 let exitCode = 0;
-log(`Duet-Translator bench: label=${LABEL}\n  ext=${EXT}\n  sim=${sim.url}  pages=${pages.base}`);
+log(`Margot bench: label=${LABEL}\n  ext=${EXT}\n  sim=${sim.url}  pages=${pages.base}`);
 if (Object.keys(OVERRIDES).length) log(`  overrides=${JSON.stringify(OVERRIDES)}`);
 if (Object.keys(SETTINGS).length) log(`  settings=${JSON.stringify(SETTINGS)}`);
 try {

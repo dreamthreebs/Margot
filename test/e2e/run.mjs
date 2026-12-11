@@ -27,6 +27,7 @@ const ctx = await chromium.launchPersistentContext(userDir, {
   viewport: { width: 1400, height: 900 },
   args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
 });
+try {
 let [sw] = ctx.serviceWorkers();
 if (!sw) sw = await ctx.waitForEvent('serviceworker');
 // 首次安装会自动打开引导页；本测试不需要它
@@ -37,11 +38,20 @@ for (let i = 0; i < 20; i++) {
 }
 
 const setSettings = (patch) => sw.evaluate((p) => globalThis.PT.saveSettings(p), patch);
-const toggle = () => sw.evaluate(async () => {
+// Navigate with reading disabled so each scenario starts independently.
+const closeReader = async () => {
+  if (await page.locator('pt-split-root').count()) {
+    await page.locator('pt-split-root #close').click();
+    await page.locator('pt-split-root').waitFor({state:'detached'});
+  }
+};
+const ensureOpen = () => sw.evaluate(async url => {
   const tabs = await chrome.tabs.query({});
-  const t = tabs.find((x) => x.active) || tabs[0];
-  await globalThis.PT_toggleTab(t.id, {});
-});
+  const t = tabs.find(x => x.url === url);
+  if (!t) throw new Error('Test tab not found');
+  const result = await globalThis.PT_toggleTab(t.id, {resume:true});
+  if (result?.error) throw new Error(result.error);
+}, page.url());
 
 async function panes(page) {
   for (let i = 0; i < 100; i++) {
@@ -122,6 +132,7 @@ const page = await ctx.newPage();
 page.on('dialog', (d) => d.accept());   // "全文"按钮会先弹确认框
 const consoleErrors = [];
 page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+await closeReader();
 await page.goto(`${BASE}/article.html`);
 await page.evaluate(() => window.scrollTo(0, 1800));
 await sleep(200);
@@ -129,7 +140,7 @@ const origTop = await page.evaluate(() => {
   const els = [...document.querySelectorAll('[data-idx]')].filter((e) => e.getBoundingClientRect().bottom > 60);
   return +els[0].dataset.idx;
 });
-await toggle();
+await ensureOpen();
 const { L, R } = await panes(page);
 await R.waitForFunction(() => document.body && document.body.innerText.includes('【zh-CN】'), null, { timeout: 15000 });
 let [a0, b0] = await settle(L, R);
@@ -212,7 +223,7 @@ await page.mouse.move(350, 500);
 for (let i = 0; i < 3; i++) { await page.mouse.wheel(0, 300); await sleep(80); }
 const [a4] = await settle(L, R);
 const readIdx = (() => { const e = a4.els.filter((x) => x[2] > 60).sort((p, q) => p[1] - q[1])[0]; return e && e[0]; })();
-await page.locator('pt-split-root #close').click();
+await closeReader();
 await sleep(500);
 const after = await page.evaluate(() => ({
   overlay: !!document.querySelector('pt-split-root'),
@@ -223,13 +234,14 @@ check(consoleErrors.length === 0, '顶层页面无 console error', consoleErrors
 
 /* ===================== 2. 禁止嵌入的页面（XFO: DENY） ===================== */
 console.log('\n[2] deny.html（X-Frame-Options: DENY + frame-ancestors none）');
+await closeReader();
 await page.goto(`${BASE}/deny.html`);
-await toggle();
+await ensureOpen();
 {
   const p2 = await panes(page);
   const ok = await p2.R.waitForFunction(() => document.body && document.body.innerText.includes('【zh-CN】'), null, { timeout: 15000 }).then(() => true, () => false);
   check(ok, 'DNR 临时去掉响应头后，窗格可以加载并翻译');
-  await page.locator('pt-split-root #close').click();
+  await closeReader();
   await sleep(300);
   const rules = await sw.evaluate(() => chrome.declarativeNetRequest.getSessionRules());
   check(rules.length === 0, '关闭分屏后 DNR 会话规则已清除', rules.length);
@@ -237,8 +249,9 @@ await toggle();
 
 /* ===================== 3. 内部滚动容器布局 ===================== */
 console.log('\n[3] inner-scroll.html（window 不滚动，<main> 内部滚动）');
+await closeReader();
 await page.goto(`${BASE}/inner-scroll.html`);
-await toggle();
+await ensureOpen();
 {
   const { L: L3, R: R3 } = await panes(page);
   await R3.waitForFunction(() => document.body && document.body.innerText.includes('【zh-CN】'), null, { timeout: 15000 });
@@ -247,7 +260,7 @@ await toggle();
   const s3 = summarize(errs);
   check(s3.inBlockMax !== null && s3.inBlockMax <= 3, '内部滚动容器：对齐误差 ≤ 3px', s3);
   await page.screenshot({ path: join(OUT, '3-inner-scroll.png') });
-  await page.locator('pt-split-root #close').click();
+  await closeReader();
 }
 
 /* ===================== 4. OpenAI 兼容引擎（本地假服务） + 导航跟随 ===================== */
@@ -260,8 +273,9 @@ await sw.evaluate(async (base) => {
   }]);
   await globalThis.PT.saveSettings({ providers, activeProviderId: 'fake' });
 }, BASE);
+await closeReader();
 await page.goto(`${BASE}/article.html`);
-await toggle();
+await ensureOpen();
 {
   const { L: L4, R: R4 } = await panes(page);
   await R4.waitForFunction(() => document.body && document.body.innerText.includes('译:'), null, { timeout: 15000 });
@@ -290,7 +304,7 @@ await toggle();
   await page.mouse.click(box.x + 5, box.y + 5);
   const p5 = await (async () => { for (let i = 0; i < 50; i++) { await sleep(200); const f = await panes(page); if (f.R.url().endsWith('/inner-scroll.html') && f.L.url().endsWith('/inner-scroll.html')) return f; } return null; })();
   check(!!p5, '左侧点链接换页 → 右侧跟随到同一页面');
-  check(page.url().endsWith('/inner-scroll.html'), '地址栏同步为当前页面（同源时 replaceState）', page.url());
+  check(page.url().endsWith('/inner-scroll.html'), '地址栏通过真实顶层导航同步为当前页面', page.url());
 }
 
 /* ===================== 5. 按需翻译 / 成本控制 ===================== */
@@ -305,9 +319,10 @@ await sw.evaluate(async (base) => {
 }, BASE);
 {
   const stat = async () => (await fetch(`${BASE}/__stats`)).json();
+  await closeReader();
   await page.goto(`${BASE}/article.html`);
   const s0 = await stat();
-  await toggle();
+  await ensureOpen();
   const { L: L5, R: R5 } = await panes(page);
   await sleep(1500);                                   // 首屏请求已发出，仍在"生成"
   // 首屏（含预取区）里的段落：流式下其中一部分可能在划走前已经到达并显示，这是允许的
@@ -355,8 +370,9 @@ await sw.evaluate(async (base) => {
   await globalThis.PT.saveSettings({ providers, activeProviderId: 'drip', prefetchScreens: 0 });
 }, BASE);
 {
+  await closeReader();
   await page.goto(`${BASE}/article.html`);
-  await toggle();
+  await ensureOpen();
   const { R: R6 } = await panes(page);
   const t0 = Date.now();
   const firstSeen = new Map();
@@ -394,8 +410,9 @@ await sw.evaluate(async () => {
 });
 {
   const s0 = await (await fetch(`${BASE}/__stats`)).json();
+  await closeReader();
   await page.goto(`${BASE}/rerender.html`);
-  await toggle();
+  await ensureOpen();
   const { R: R7 } = await panes(page);
   await sleep(14000);   // 页面改写 12 秒
   const s1 = await (await fetch(`${BASE}/__stats`)).json();
@@ -410,8 +427,11 @@ await sw.evaluate(async () => {
   check(info.quiet.startsWith('译:') && (info.quiet.match(/译:/g) || []).length === 1, '未被改写的段落只翻译一次', info.quiet.slice(0, 60));
 }
 
-await ctx.close();
-srv.close();
-rmSync(userDir, { recursive: true, force: true });
+} finally {
+  try { await ctx.close(); } finally {
+    srv.close();
+    rmSync(userDir, { recursive: true, force: true });
+  }
+}
 console.log(failures ? `\n${failures} 项失败` : '\n全部通过');
 process.exit(failures ? 1 : 0);

@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const SITES = [
   { name: 'wikipedia', url: 'https://en.wikipedia.org/wiki/Typography' },
   { name: 'wikipedia-zh→en', url: 'https://zh.wikipedia.org/wiki/%E6%B4%BB%E5%AD%97%E5%8D%B0%E5%88%B7%E6%9C%AF', target: 'en' },
-  { name: 'github-readme', url: 'https://github.com/SuperFCR/Duet-Translator' },
+  { name: 'github-readme', url: 'https://github.com/dreamthreebs/Margot' },
   { name: 'github-docs', url: 'https://docs.github.com/en/get-started/start-your-journey/hello-world' },
   { name: 'mdn', url: 'https://developer.mozilla.org/en-US/docs/Web/API/Intersection_Observer_API' },
   { name: 'python-docs', url: 'https://docs.python.org/3/tutorial/introduction.html' },

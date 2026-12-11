@@ -8,6 +8,8 @@
   ];
 
   const DEFAULTS = {
+    uiTheme: 'mac',
+    mascot: 'cat',
     uiLang: 'auto',              // 界面语言：auto（跟随浏览器）/ zh / en
     targetLang: 'zh-CN',
     sourceLang: 'auto',

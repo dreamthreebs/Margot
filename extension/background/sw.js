@@ -6,11 +6,35 @@
  *   - 翻译请求：缓存 → 分块 → 按引擎并发限流 → 调用 provider
  * API Key 只存在 chrome.storage.local，只在 SW 里使用，不会进入网页上下文。
  */
-importScripts('../shared/defaults.js', '../shared/i18n.js', 'providers.js', 'cache.js');
+importScripts('../shared/defaults.js', '../shared/i18n.js', 'providers.js', 'research.js', 'cache.js');
 
 const PT = globalThis.PT;
-const SHELL_FILES = ['shared/defaults.js', 'shared/i18n.js', 'shared/sync-core.js', 'shared/segment.js', 'content/shell.js'];
+const SHELL_FILES = ['shared/defaults.js', 'shared/i18n.js', 'shared/mascots.js', 'shared/appearance.js', 'shared/sync-core.js', 'shared/segment.js', 'vendor/katex/katex.min.js', 'vendor/katex/auto-render.min.js', 'vendor/katex/assets.js', 'shared/research-format.js', 'shared/research-panel.js', 'content/shell.js'];
 const PANE_FILES = ['shared/defaults.js', 'shared/i18n.js', 'shared/sync-core.js', 'shared/segment.js', 'content/pane.js'];
+
+// Bind a worker and all injected code to one source snapshot, even when the
+// unpacked extension keeps the same manifest version. Never patch a live shell.
+const RUNTIME_FILES = [...new Set([...SHELL_FILES, ...PANE_FILES, 'content/bootstrap.js',
+  'background/sw.js', 'background/providers.js', 'background/research.js', 'background/cache.js'])];
+async function runtimeFingerprint() {
+  const sources = await Promise.all(RUNTIME_FILES.map(async file => {
+    const response = await fetch(chrome.runtime.getURL(file), {cache:'no-store'});
+    if (!response.ok) throw new Error(`无法读取扩展组件：${file}`);
+    return [file, await response.text()];
+  }));
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(sources)));
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+}
+const runtimeSnapshot = runtimeFingerprint().then(id => ({id}), error => ({error}));
+async function currentRuntime() {
+  const snapshot = await runtimeSnapshot;
+  if (snapshot.error) throw snapshot.error;
+  if (snapshot.id !== await runtimeFingerprint()) {
+    throw new Error('Margot 文件已更新，请在扩展管理页重新加载 Margot 后再开启对读。');
+  }
+  return snapshot.id;
+}
+const tabOperations = new Map();
 
 /* ------------------------------ 入口 ------------------------------ */
 chrome.runtime.onInstalled.addListener(async (details) => {
@@ -29,6 +53,17 @@ chrome.storage.onChanged.addListener(async (ch, area) => {
   await PT.loadSettings();
   chrome.contextMenus.update('pt-split', { title: PT.t('ctx.menu') }).catch(() => {});
 });
+// The action icon persists across restarts and follows the independent mascot choice.
+const MASCOT_IDS = ['cat', 'owl', 'fox', 'penguin', 'capybara', 'robot'];
+async function updateMascotIcon(raw) {
+  const s = raw || await PT.loadSettings();
+  const id = MASCOT_IDS.includes(s.mascot) ? s.mascot : 'cat';
+  await chrome.action.setIcon({ path: Object.fromEntries([16,32,48,128].map(n => [n, `icons/mascots/${id}-${n}.png`])) });
+}
+updateMascotIcon().catch(console.warn);
+chrome.storage.onChanged.addListener((ch, area) => {
+  if (area === 'local' && ch.settings && ch.settings.oldValue?.mascot !== ch.settings.newValue?.mascot) updateMascotIcon(ch.settings.newValue).catch(console.warn);
+});
 // 点击图标打开弹窗（popup/）；快捷键直接开关分屏
 chrome.commands.onCommand.addListener(async (cmd, tab) => {
   if (cmd !== 'toggle-split') return;
@@ -40,16 +75,59 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 });
 chrome.tabs.onRemoved.addListener((tabId) => splitOff(tabId));
 
-async function toggle(tabId, opts) {
+function toggle(tabId, opts) {
+  // page:hello and a toolbar click may arrive together. Keep each tab's
+  // prepare / injection / async open or close as one ordered operation.
+  const previous = tabOperations.get(tabId) || Promise.resolve();
+  const pending = previous.catch(() => {}).then(() => toggleOnce(tabId, opts));
+  tabOperations.set(tabId, pending);
+  return pending.finally(() => { if (tabOperations.get(tabId) === pending) tabOperations.delete(tabId); });
+}
+async function toggleOnce(tabId, opts) {
   try {
-    await chrome.scripting.executeScript({ target: { tabId }, func: (o) => { globalThis.__ptShellOpts = o; }, args: [opts] });
-    await chrome.scripting.executeScript({ target: { tabId }, files: SHELL_FILES });
+    const runtimeId = await currentRuntime();
+    const [probe] = await chrome.scripting.executeScript({target:{tabId}, func: id => {
+      const shell = globalThis.__ptShell;
+      const legacy = (shell || document.querySelector('pt-split-root') || document.documentElement.classList.contains('__pt-on'))
+        && (!shell || shell.runtimeId !== id);
+      return {legacy:!!legacy, loaded:!!shell};
+    }, args:[runtimeId]});
+    if (probe.result.legacy) {
+      // A document reload also removes invalidated extension worlds, stale
+      // listeners and half-built DOM; calling an old close() is unsafe.
+      await splitOn(tabId);
+      await chrome.tabs.reload(tabId);
+      return {ok:true, reloading:true};
+    }
+    let result;
+    if (probe.result.loaded) {
+      [result] = await chrome.scripting.executeScript({target:{tabId}, func: async o => {
+        try {
+          const shell = globalThis.__ptShell;
+          if (o.resume) await shell.open(o); else await shell.toggle(o);
+          return {ok:true};
+        } catch (e) { return {error:String(e.message || e)}; }
+      }, args:[opts]});
+    } else {
+      await chrome.scripting.executeScript({target:{tabId}, func:(o,id) => {
+        globalThis.PT = {}; // discard incomplete dependency injection
+        globalThis.__ptShellOpts = o;
+        globalThis.__ptRuntimeId = id;
+      }, args:[opts,runtimeId]});
+      await chrome.scripting.executeScript({target:{tabId}, files:SHELL_FILES});
+      [result] = await chrome.scripting.executeScript({target:{tabId}, func:async () => {
+        return await globalThis.__ptShellTask || {error:'Margot 初始化未启动，请重新加载扩展。'};
+      }});
+    }
+    if (!result?.result?.ok) throw new Error(result?.result?.error || 'Margot 初始化失败');
+    await chrome.action.setBadgeText({tabId,text:''});
+    return {ok:true};
   } catch (e) {
-    // edge:// 、扩展商店、PDF 查看器等页面不允许注入
-    console.warn('[Duet-Translator] inject failed:', e);
-    chrome.action.setBadgeText({ tabId, text: '×' });
-    chrome.action.setBadgeBackgroundColor({ tabId, color: '#b91c1c' });
-    setTimeout(() => chrome.action.setBadgeText({ tabId, text: '' }), 2500);
+    const error = String(e.message || e);
+    console.warn('[Margot] open failed:', error);
+    await chrome.action.setBadgeText({tabId,text:'×'}).catch(() => {});
+    await chrome.action.setBadgeBackgroundColor({tabId,color:'#b91c1c'}).catch(() => {});
+    return {error};
   }
 }
 globalThis.PT_toggleTab = toggle;   // 调试/测试用
@@ -323,10 +401,38 @@ async function translateCore(msg, cfg, impl, ctx, segs, results, signal, partial
 }
 
 /* ----------------------------- 消息路由 ----------------------------- */
+const researchRequests = new Map(); // One explicit Q&A request per tab; keys never leave the SW.
+async function askResearch(msg, sender) {
+  const tabId = sender?.tab?.id;
+  if (tabId == null || sender.frameId !== 0) throw new Error('科研问答只能从对读工具栏发起。');
+  const payload = PT.research.prepare(msg);
+  researchRequests.get(tabId)?.ac.abort(new Error('已停止'));
+  const request = { id: String(msg.reqId || ''), ac: new AbortController() };
+  researchRequests.set(tabId, request);
+  let usage = null, cfg;
+  try {
+    const settings = await PT.loadSettings();
+    if (request.ac.signal.aborted) throw new Error('已停止');
+    cfg = (settings.providers || []).find(p => p.id === settings.activeProviderId);
+    if (!cfg || cfg.type !== 'openai') throw new Error('科研问答需要 OpenAI 兼容的大模型；请切换到已配置的 GPT 引擎。');
+    if (PT.needsKey(cfg) && !PT.hasKey(cfg)) throw noKeyError();
+    const answer = await PT.providers.openai.ask(payload, cfg, { signal: request.ac.signal, onUsage: u => { usage=u; addUsage(cfg.id,u); } });
+    return { answer, model: cfg.model, usage, context: payload.context };
+  } catch (e) { throw cfg ? friendlyError(e, cfg) : e; }
+  finally { if (researchRequests.get(tabId) === request) researchRequests.delete(tabId); }
+}
+chrome.tabs.onRemoved.addListener(tabId => { researchRequests.get(tabId)?.ac.abort(new Error('标签页已关闭')); researchRequests.delete(tabId); });
+
 const handlers = {
+  'research:ask': (m,s) => askResearch(m,s),
+  'research:cancel': (m,s) => {
+    const req = researchRequests.get(s?.tab?.id);
+    if (s.frameId === 0 && req && req.id === m.reqId) { req.ac.abort(new Error('已停止')); return {ok:true}; }
+    return {ok:false};
+  },
   'split:on': (m, s) => splitOn(s.tab.id).then(() => ({ ok: true })),
   'split:off': (m, s) => splitOff(s.tab.id).then(() => ({ ok: true })),
-  toggle: (m) => toggle(m.tabId, {}).then(() => ({ ok: true })),
+  toggle: (m) => toggle(m.tabId, {}),
   splitState: async (m) => {
     try {
       const [r] = await chrome.scripting.executeScript({
@@ -338,8 +444,15 @@ const handlers = {
       return { state: 'unavailable' };
     }
   },
+  'page:hello': async (m, s) => {
+    if (!s.tab || s.frameId !== 0) return {enabled:false};
+    const enabled = await isSplit(s.tab.id);
+    if (enabled) await toggle(s.tab.id, {resume:true});
+    return {enabled};
+  },
   'pane:hello': async (m, s) => {
     if (!s.tab || !(await isSplit(s.tab.id))) return { ok: false };
+    await currentRuntime();
     await chrome.scripting.executeScript({ target: { tabId: s.tab.id, frameIds: [s.frameId] }, files: PANE_FILES });
     return { ok: true };
   },

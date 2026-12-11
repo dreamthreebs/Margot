@@ -418,8 +418,26 @@
     return out;
   }
 
+  async function openaiAsk(payload, cfg, ctx) {
+    let extra = {};
+    if (cfg.extraBody && String(cfg.extraBody).trim()) {
+      try { extra = JSON.parse(cfg.extraBody); if (!extra || Array.isArray(extra) || typeof extra !== 'object') throw new Error(); } catch (_) { throw new Error(PT.t('err.extraBody')); }
+    }
+    // Preserve model/reasoning limits, but discard translation output/tool overrides for Q&A.
+    for (const key of ['messages','prompt','response_format','tools','tool_choice','functions','function_call','stream','stream_options']) delete extra[key];
+    const qaCfg = Object.assign({}, cfg, { extraBody: JSON.stringify(extra), systemPrompt: '', stream: false });
+    if (!qaCfg.maxTokens && qaCfg.maxTokens !== 0 && qaCfg.maxTokens !== '0') qaCfg.maxTokens = 4096;
+    const user = JSON.stringify(payload);
+    const budget = ctxBudget(qaCfg);
+    if (budget && estTokens(PT.research.system) + estTokens(user) + 1024 > budget) throw new Error('当前模型上下文窗口不足，请缩短选中内容或清空问答后重试。');
+    const out = await openaiCall(qaCfg, ctx, PT.research.system, user);
+    const answer = String(out || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+    if (!answer) throw new Error('模型未返回解释，请重试或检查输出 token 上限。');
+    return answer;
+  }
+
   PT.providers = {
-    openai: { translate: openaiTranslate },
+    openai: { translate: openaiTranslate, ask: openaiAsk },
     deepl: { translate: deeplTranslate },
     mock: { translate: mockTranslate },
   };

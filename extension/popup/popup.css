@@ -1,29 +1,29 @@
-body { width: 320px; margin: 0; padding: 12px 14px; font: 13px/1.45 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; color: #1f2937; background: #fff; }
-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-size: 14px; }
-#saved { color: #059669; font-size: 12px; }
-label { display: flex; flex-direction: column; gap: 3px; margin: 8px 0; color: #374151; font-size: 12px; }
-input, select { font: inherit; font-size: 13px; padding: 5px 7px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; color: inherit; }
-input:focus, select:focus { outline: 2px solid #93c5fd; border-color: #60a5fa; }
-.keyrow { display: flex; gap: 4px; } .keyrow input { flex: 1; min-width: 0; }
-button { font: inherit; padding: 5px 10px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; cursor: pointer; }
-button:hover:not(:disabled) { background: #f3f4f6; }
-button.primary { width: 100%; padding: 8px; background: #2563eb; color: #fff; border-color: #2563eb; font-weight: 600; }
-button.primary:hover:not(:disabled) { background: #1d4ed8; }
-button.primary.off { background: #fff; color: #b91c1c; border-color: #fca5a5; }
-button:disabled { opacity: .55; cursor: default; }
-.row { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
-#testOut { font-size: 12px; color: #374151; white-space: pre-wrap; word-break: break-all; max-height: 90px; overflow: auto; }
-#testOut.err { color: #b91c1c; } #testOut.ok { color: #059669; }
-.hint { color: #6b7280; font-size: 12px; }
-.note { color: #6b7280; font-size: 12px; margin: 6px 0; }
-footer { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; padding-top: 8px; border-top: 1px solid #e5e7eb; }
-footer a { color: #2563eb; text-decoration: none; font-size: 12px; }
-.right { display: flex; align-items: center; gap: 8px; }
-.seg { display: inline-flex; border: 1px solid #d1d5db; border-radius: 6px; overflow: hidden; }
-.seg button { border: 0; border-radius: 0; padding: 2px 8px; font-size: 12px; color: #6b7280; background: #fff; }
-.seg button + button { border-left: 1px solid #d1d5db; }
-.seg button.on { background: #2563eb; color: #fff; }
-.brand { display: inline-flex; align-items: center; gap: 6px; }
-.keyhint { color: #6b7280; font-size: 12px; margin-top: 3px; }
-.keyhint.warn { color: #b45309; font-weight: 600; }
-input.warn { border-color: #f59e0b; outline: 2px solid #fde68a; }
+@import url('../shared/ui.css');
+body { width:368px; margin:0; padding:22px; background:#fff; }
+header { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:24px; }
+.brand { font-size:14px; gap:8px; } .brand img { width:25px; height:25px; }
+#saved { color:#39745e; font-size:11px; }
+.right { display:flex; align-items:center; gap:6px; }
+.seg { display:inline-flex; padding:3px; background:#f1f3f7; border-radius:7px; }
+.seg button { border:0; border-radius:5px; padding:2px 6px; color:#748094; background:transparent; font-size:11px; }
+.seg button.on { color:#365dc3; background:#fff; box-shadow:0 1px 3px #23375918; }
+button.primary { width:100%; padding:11px; margin-bottom:12px; }
+button.primary.off { color:#45628c; background:#edf2fb; border-color:#dfe7f5; box-shadow:none; }
+label { margin:14px 0; }
+.keyrow { display:flex; gap:6px; } .keyrow input { flex:1; min-width:0; } .keyrow button { padding:6px 10px; font-size:12px; }
+#testOut { flex:1; min-width:0; font-size:12px; white-space:pre-wrap; overflow-wrap:anywhere; max-height:100px; overflow:auto; }
+#testOut:empty { display:none; }
+#testOut.err { color:#ad453d; } #testOut.ok { color:#39745e; }
+#test { font-size:12px; }
+.note { margin:8px 0; }
+footer { display:flex; justify-content:space-between; align-items:center; margin-top:22px; padding-top:16px; border-top:1px solid #edf0f4; }
+footer .hint { font-size:11px; } footer a { font-size:12px; }
+.keyhint { color:var(--muted); font-size:11px; margin-top:5px; }
+.keyhint.warn { color:#946e2a; } input.warn { border-color:#d2a45b; }
+/* Keep the real Chrome popup usable within its 600px height limit. */
+body { padding:18px; font-size:13px; line-height:1.5; max-height:600px; overflow-y:auto; }
+header { margin-bottom:18px; }
+label { margin:10px 0; gap:5px; }
+input,select { padding:7px 10px; }
+button.primary { padding:9px; margin-bottom:8px; }
+footer { margin-top:16px; padding-top:12px; }

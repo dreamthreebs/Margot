@@ -5,3 +5,18 @@ test/e2e/out/
 *.pem
 .DS_Store
 test/bench/out/
+
+# Local UI previews and screenshots
+/output/
+
+# Credentials, local configuration and build artifacts
+.env
+.env.*
+!.env.example
+*.key
+*.p12
+*.pfx
+*.log
+coverage/
+playwright-report/
+test-results/

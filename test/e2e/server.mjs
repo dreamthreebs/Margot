@@ -45,7 +45,16 @@ export function startServer(port = 0) {
         stats.requests++;
         stats.segs += user.trim().startsWith('[') ? JSON.parse(user).length : 1;
         let content;
-        if (user.trim().startsWith('[')) {
+        if (j.messages[0]?.content.startsWith('RESEARCH_QA')) {
+          content = '这段是在说明科学方法的处理步骤。[S1]\n\n补充解释：这里是测试回答。<img src=x onerror=alert(1)>';
+          if (user.includes('公式渲染测试')) content = String.raw`**公式渲染测试**
+行内：\(w\lambda\)，美元格式：$x_i^2$。
+\[V(u,v,w)=\iint \frac{I(l,m)}{\sqrt{1-l^2-m^2}} e^{-2\pi i[ul+vm+w(\sqrt{1-l^2-m^2}-1)]}\,dl\,dm\]
+$$\sigma=\frac{SEFD}{\sqrt{2\,\Delta\nu\,t}}$$
+\begin{align}a&=b+c\\d&=e-f\end{align}
+错误公式：\(\frac{1}\)
+安全测试：\(\href{javascript:alert(1)}{bad}\) <img src=x onerror=alert(1)>` + '\n`$literal$`\n```python\nprint("$code$")\n```';
+        } else if (user.trim().startsWith('[')) {
           // 模拟推理模型 + 代码块包裹，检验解析的鲁棒性
           content = '<think>planning…</think>\n```json\n' + JSON.stringify(JSON.parse(user).map(fakeTranslate)) + '\n```';
         } else content = fakeTranslate(user);
@@ -79,6 +88,11 @@ export function startServer(port = 0) {
         }, total);
       });
       return;
+    }
+    if (/^\/nav-[abc]\.html$/.test(url.pathname)) {
+      const name=url.pathname.charAt(5).toUpperCase();
+      res.writeHead(200, {'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});
+      return res.end(`<!doctype html><html lang="en"><title>Navigation ${name}</title><body><main><h1>Navigation ${name}</h1><p>Research document ${name} for navigation testing.</p><a id="to-a" href="nav-a.html">Document A</a> <a id="to-b" href="nav-b.html">Document B</a> <a id="to-c" href="nav-c.html">Document C</a> <a id="anchor" href="#section">Section</a> <a id="new-tab" href="nav-c.html" target="_blank">New tab</a> <a id="cross" href="nav-b.html">Another site</a><div style="height:1300px"></div><h2 id="section">Research section ${name}</h2><p>The section's scientific content is here.</p><div style="height:900px"></div></main></body></html>`);
     }
     if (url.pathname === '/favicon.ico') { res.writeHead(204); return res.end(); }
     if (url.pathname === '/__stats') {

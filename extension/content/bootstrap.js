@@ -10,5 +10,11 @@
     }
     return;
   }
+  // Keep the explicitly enabled reading mode on this tab across real navigations.
+  const resume = () => chrome.runtime.sendMessage({type:'page:hello'}).then(result => {
+    if (result && result.enabled === false && globalThis.__ptShell?.active) globalThis.__ptShell.close();
+  }).catch(() => {});
+  resume();
+  window.addEventListener('pageshow', e => { if (e.persisted) resume(); });
   window.addEventListener('contextmenu', (e) => { globalThis.__ptCtxTarget = e.target; }, true);
 })();

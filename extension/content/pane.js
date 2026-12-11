@@ -36,6 +36,29 @@
     if (h) h(d);
   });
 
+  /* Route ordinary link clicks through the actual tab, not iframe joint history. */
+  doc.addEventListener('click', e => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const link=e.composedPath().find(n => n?.nodeType===1 && n.matches?.('a[href],area[href]'));
+    if (!link || link.hasAttribute('download')) return;
+    const target=(link.getAttribute('target') || doc.querySelector('base[target]')?.getAttribute('target') || '').toLowerCase();
+    if (target && !['_self','_top','_parent'].includes(target)) return;
+    let url; try { url=new URL(link.getAttribute('href'),doc.baseURI); } catch (_) { return; }
+    if (!['http:','https:'].includes(url.protocol)) return;
+    e.preventDefault();
+    post('navigate',{url:url.href});
+  });
+  handlers.navigateHash = d => {
+    let url; try { url=new URL(d.url); } catch (_) { return; }
+    if (url.origin+url.pathname+url.search !== location.origin+location.pathname+location.search) return;
+    // Replace instead of adding a second history entry for each pane.
+    if (location.href !== url.href) location.replace(url.href);
+    if (url.hash) {
+      let id; try { id=decodeURIComponent(url.hash.slice(1)); } catch (_) { id=url.hash.slice(1); }
+      (doc.getElementById(id) || doc.getElementsByName(id)[0])?.scrollIntoView();
+    } else setScroll(0,'move');
+  };
+
   /* ---------------------------- 滚动容器 ---------------------------- */
   let scroller = null;   // null = window
   function detectScroller() {
@@ -72,6 +95,65 @@
     const opt = { top: t, behavior: 'instant' };
     if (scroller && scroller.isConnected) scroller.scrollTo(opt); else window.scrollTo(opt);
   }
+
+  /* --------------------------- 科研问答上下文 --------------------------- */
+  function researchContext(selection) {
+    const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+    const main = doc.querySelector('main,article,[role="main"],.wy-nav-content,.document');
+    const top = viewportTop(), bottom = top + sstate().vh;
+    const candidates = [];
+    const visible = node => {
+      const host = node.nodeType === 1 ? node : node.parentElement;
+      if (!host || host.closest('input,textarea,[contenteditable="true"],script,style')) return false;
+      return !host.checkVisibility || host.checkVisibility({opacityProperty:true,visibilityProperty:true});
+    };
+    for (const u of seg.units) {
+      if (!u.translatable || u.fixed || !seg.isAlive(u)) continue;
+      const nodes = u.el ? [u.el] : u.nodes;
+      if (!nodes.some(visible)) continue;
+      if (range) {
+        if (!nodes.some(n => n.isConnected && range.intersectsNode(n))) continue;
+      } else {
+        if (main && !main.contains(u.el || u.parent)) continue;
+        const r = seg.rectOf(u);
+        if (!r || r.height < 1 || r.bottom <= top || r.top >= bottom || r.right <= 0 || r.left >= innerWidth) continue;
+      }
+      candidates.push({node:nodes[0],original:u.text});
+    }
+    // Code blocks are deliberately untranslated; preserve their literal contents as evidence.
+    for (const node of doc.querySelectorAll('pre')) {
+      if (!visible(node)) continue;
+      const r = node.getBoundingClientRect();
+      if (range ? !range.intersectsNode(node) : ((main && !main.contains(node)) || r.bottom <= top || r.top >= bottom || r.height < 1)) continue;
+      candidates.push({node,original:node.textContent});
+    }
+    candidates.sort((a,b) => a.node === b.node ? 0 : (a.node.compareDocumentPosition(b.node) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+    let budget = 12000, truncated = false;
+    const sources = [];
+    for (const candidate of candidates) {
+      const original = candidate.original.trim();
+      if (!original) continue;
+      if (!budget || sources.length >= 8) { truncated = true; break; }
+      const text = original.slice(0, Math.min(5000,budget));
+      if (text.length < original.length) truncated = true;
+      sources.push({original:text}); budget -= text.length;
+    }
+    const selected = selection ? selection.toString().slice(0,4000) : '';
+    if (selection && selection.toString().length > 4000) truncated = true;
+    return {title:doc.title.slice(0,300),url:location.origin+location.pathname,scope:range?'selection':'viewport',side:ROLE,selected,sources,truncated};
+  }
+  handlers.researchContextReq = () => post('researchContext',{context:researchContext(null)});
+  let researchSelectionTimer;
+  doc.addEventListener('selectionchange', () => {
+    clearTimeout(researchSelectionTimer);
+    researchSelectionTimer = setTimeout(() => {
+      const selected = doc.getSelection();
+      if (!selected || selected.isCollapsed || !selected.toString().trim()) return;
+      const anchor = selected.anchorNode?.nodeType === 1 ? selected.anchorNode : selected.anchorNode?.parentElement;
+      if (anchor?.closest('input,textarea,[contenteditable="true"]')) return;
+      post('researchContext',{context:researchContext(selected)});
+    },160);
+  });
 
   /* ----------------------------- 锚点 ----------------------------- */
   let lastLayoutTs = 0;
@@ -710,11 +792,30 @@
     }
   };
 
+  // Opt-in typography only: never remove website navigation, figures, code or math.
+  let paperStyle = null;
+  function applyPaperReading() {
+    if (!paperStyle) {
+      paperStyle = doc.createElement('style');
+      paperStyle.textContent = `
+        html[data-duet-paper] body { background:#fcfbf8 !important; color:#30343b !important; }
+        html[data-duet-paper] :is(article, main, [role="main"], .document, .body, .content) { background:#fcfbf8 !important; color:#30343b !important; }
+        html[data-duet-paper] :is(p,li,blockquote,dt,dd) { font-family:Georgia,"Songti SC","STSong",serif !important; line-height:1.85 !important; }
+        html[data-duet-paper] :is(h1,h2,h3,h4) { font-family:Georgia,"Songti SC","STSong",serif !important; line-height:1.4 !important; }
+        html[data-duet-paper] :is(pre,code,kbd,samp) { font-family:ui-monospace,SFMono-Regular,Menlo,monospace !important; }
+      `;
+      (doc.head || doc.documentElement).appendChild(paperStyle);
+    }
+    doc.documentElement.toggleAttribute('data-duet-paper', !!settings.paperReading);
+  }
+
   async function start() {
     settings = await PT.loadSettings();
+    applyPaperReading();
     chrome.storage.onChanged.addListener((ch, area) => {
       if (area !== 'local' || !ch.settings) return;
       settings = Object.assign({}, PT.DEFAULTS, ch.settings.newValue || {});
+      applyPaperReading();
       if (settings.highlight === 'off') { hlLocal = hlRemote = null; drawBox('local', null); drawBox('remote', null); }
     });
     if (ROLE === 'R') {
