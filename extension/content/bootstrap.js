@@ -6,14 +6,18 @@
 (() => {
   if (window.top !== window) {
     if (/^__pt:[LR]:[a-z0-9]+$/.test(window.name || '')) {
-      chrome.runtime.sendMessage({ type: 'pane:hello' }).catch(() => {});
+      (async () => { try { await chrome.runtime.sendMessage({ type: 'pane:hello' }); } catch (_) { /* reload invalidated this frame */ } })();
     }
     return;
   }
   // Keep the explicitly enabled reading mode on this tab across real navigations.
-  const resume = () => chrome.runtime.sendMessage({type:'page:hello'}).then(result => {
-    if (result && result.enabled === false && globalThis.__ptShell?.active) globalThis.__ptShell.close();
-  }).catch(() => {});
+  const resume = async () => {
+    try {
+      if (!globalThis.chrome?.runtime?.id) return;
+      const result = await chrome.runtime.sendMessage({type:'page:hello'});
+      if (result && result.enabled === false && globalThis.__ptShell?.active) await globalThis.__ptShell.close();
+    } catch (_) { /* a restored page may belong to an invalidated extension */ }
+  };
   resume();
   window.addEventListener('pageshow', e => { if (e.persisted) resume(); });
   window.addEventListener('contextmenu', (e) => { globalThis.__ptCtxTarget = e.target; }, true);

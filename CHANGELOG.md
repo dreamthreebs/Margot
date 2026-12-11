@@ -1,5 +1,11 @@
 # Changes
 
+## 0.1.1 — 2026-12-11
+
+- Fix uncaught cache-probe and cancellation errors when Chrome reloads the extension while a reading page remains open. Handle both synchronous API exceptions and rejected promises.
+- Stop the old pane's timers, observers and request scheduling after context loss. Show a refresh prompt and disable stale controls. After an extension reload, refresh the webpage and reopen Margot from the toolbar.
+- Cover real extension reload followed by scrolling and page mutation, as well as synchronous/asynchronous invalidation failures and recovery.
+
 ## 2026-12-11 — Margot public repository
 
 - Rename the extension, popup, welcome page, settings, reader and localized text to Margot.

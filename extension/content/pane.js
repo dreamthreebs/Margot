@@ -19,12 +19,50 @@
   const PT = globalThis.PT;
   const doc = document;
   const now = () => performance.now();
+  let contextLost = false, navTimer = 0, layoutTimer = 0;
+
+  function stopInvalidatedContext() {
+    if (contextLost) return;
+    contextLost = true;
+    clearInterval(navTimer); clearInterval(layoutTimer);
+    for (const timer of [anchorTimer, mutTimer, researchSelectionTimer, pumpTimer, idleTimer, statusTimer]) clearTimeout(timer);
+    cancelAnimationFrame(scrollRaf); cancelAnimationFrame(hoverRaf);
+    ro.disconnect(); mo.disconnect(); pendingRoots.clear();
+    for (const rec of inflight.values()) {
+      rec.cancelled = true;
+      for (const it of rec.batch) for (const x of [it, ...(it.followers || [])]) {
+        restorePreview(x); clearPending(x);
+      }
+    }
+    inflight.clear();
+    post('runtimeInvalidated', {});
+  }
+  function runtimeAvailable() {
+    if (contextLost) return false;
+    if (globalThis.chrome?.runtime?.id) return true;
+    stopInvalidatedContext();
+    return false;
+  }
+  // sendMessage may THROW before returning a Promise when Chrome invalidates
+  // this world. A trailing .catch() alone does not cover that case.
+  async function sendRuntime(message) {
+    if (!runtimeAvailable()) return null;
+    try { return await chrome.runtime.sendMessage(message); }
+    catch (error) {
+      if (!runtimeAvailable() || /Extension context invalidated/i.test(String(error))) {
+        stopInvalidatedContext();
+        return null;
+      }
+      throw error;
+    }
+  }
 
   let settings = null;
   const seg = new PT.Segmenter(doc);
 
   /* ------------------------------ 消息 ------------------------------ */
   function post(type, data) {
+    if (contextLost && type !== 'runtimeInvalidated') return;
     try { window.parent.postMessage(Object.assign({ __pt: TOKEN, from: ROLE, type }, data), '*'); } catch (_) { /* noop */ }
   }
   const handlers = {};
@@ -32,6 +70,7 @@
     if (e.source !== window.parent) return;
     const d = e.data;
     if (!d || d.__pt !== TOKEN || d.to !== ROLE) return;
+    if (!runtimeAvailable()) return;
     const h = handlers[d.type];
     if (h) h(d);
   });
@@ -145,6 +184,7 @@
   handlers.researchContextReq = () => post('researchContext',{context:researchContext(null)});
   let researchSelectionTimer;
   doc.addEventListener('selectionchange', () => {
+    if (contextLost) return;
     clearTimeout(researchSelectionTimer);
     researchSelectionTimer = setTimeout(() => {
       const selected = doc.getSelection();
@@ -180,6 +220,7 @@
   }
   let anchorTimer = 0, anchorPending = false, lastAnchorTs = 0;
   function scheduleAnchors(force) {
+    if (!runtimeAvailable()) return;
     if (force) lastSig = '';
     if (anchorPending) return;
     anchorPending = true;
@@ -187,6 +228,7 @@
     clearTimeout(anchorTimer);
     anchorTimer = setTimeout(() => {
       anchorPending = false;
+      if (!runtimeAvailable()) return;
       lastAnchorTs = now();
       const anchors = computeAnchors();
       const s = sstate();
@@ -205,6 +247,7 @@
   /* ----------------------------- 滚动 ----------------------------- */
   let lastInputTs = -1e9, pointerDown = false, lastInputPost = -1e9;   // 同上：不能用 0（新 iframe 的 now() 从 0 起）
   const onInput = (e) => {
+    if (!runtimeAvailable()) return;
     lastInputTs = now();
     if (e.type === 'pointerdown' || e.type === 'mousedown') pointerDown = true;
     if (lastInputTs - lastInputPost > 100) { lastInputPost = lastInputTs; post('input', {}); }
@@ -217,6 +260,7 @@
 
   let scrollRaf = 0, lastScrollT = 0, scrollDir = 1;
   function onScroll(e) {
+    if (!runtimeAvailable()) return;
     const tgt = e.target;
     const isMain = scroller ? tgt === scroller : (tgt === doc || tgt === doc.documentElement || tgt === doc.scrollingElement);
     if (!isMain) return;
@@ -325,6 +369,7 @@
   }
   let hoverRaf = 0, hoverEv = null;
   doc.addEventListener('mousemove', (e) => {
+    if (contextLost) return;
     if (!settings || settings.highlight === 'off') return;
     hoverEv = e;
     if (hoverRaf) return;
@@ -386,7 +431,7 @@
     post('nav', { url: location.href });
   }
   if (window.navigation) window.navigation.addEventListener('navigatesuccess', () => setTimeout(checkNav, 0));
-  setInterval(checkNav, 1000);
+  navTimer = setInterval(() => { if (runtimeAvailable()) checkNav(); }, 1000);
   // sandbox 禁止顶层跳转：把 target=_top/_parent 的链接改成在窗格内打开
   doc.addEventListener('click', (e) => {
     const a = e.target && e.target.closest && e.target.closest('a[target]');
@@ -418,6 +463,7 @@
   }
   const isScrolling = () => now() - lastScrollTs < IDLE_MS;
   function onScrollForTranslate() {
+    if (!runtimeAvailable()) return;
     lastScrollTs = now();
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => { cancelFar(); pump(); }, IDLE_MS + 20);
@@ -431,7 +477,7 @@
   const PROBE = { near: [1.5, 2.5, 120], wide: [3, 4, 300] };
   let lastProbeTs = 0;
   function probeCache(kind) {
-    if (ROLE !== 'R' || !settings) return null;
+    if (!runtimeAvailable() || ROLE !== 'R' || !settings) return null;
     if (kind === 'wide') lastProbeTs = now();
     const [above, below, max] = PROBE[kind];
     const s = sstate();
@@ -448,12 +494,12 @@
       if (items.length >= max) break;
     }
     if (!items.length) return null;
-    return chrome.runtime.sendMessage({
+    return sendRuntime({
       type: 'translate', cacheOnly: true,
       segments: items.map((it) => it.ser.text),
       page: { title: doc.title, url: location.href },
     }).then((res) => {
-      if (!res || !Array.isArray(res.results)) return;
+      if (contextLost || !res || !Array.isArray(res.results)) return;
       let n = 0;
       items.forEach((it, i) => {
         const v = res.results[i];
@@ -463,6 +509,7 @@
     }).catch(() => {});
   }
   function pumpSoon() {
+    if (contextLost) return;
     if (pumpTimer) return;
     pumpTimer = setTimeout(() => { pumpTimer = 0; pump(); }, 60);
   }
@@ -529,7 +576,7 @@
   }
 
   function pump() {
-    if (ROLE !== 'R' || !settings) return;
+    if (!runtimeAvailable() || ROLE !== 'R' || !settings) return;
     if (isScrolling() && !translateAll) { postStatus(); return; }      // 滚动中不发请求
     const pr = probeCache('near');
     if (pr) { pr.then(() => pump()); return; }                              // 先用免费的本地缓存，再决定发什么
@@ -617,7 +664,7 @@
       restorePreview(it);
       for (const x of [it].concat(it.followers || [])) { clearPending(x); if (x.u.tstate === 'inflight') x.u.tstate = ''; }
     }
-    chrome.runtime.sendMessage({ type: 'translate:cancel', reqId: TOKEN + ':' + rec.id }).catch(() => {});
+    sendRuntime({ type: 'translate:cancel', reqId: TOKEN + ':' + rec.id }).catch(() => {});
   }
 
   /**
@@ -711,6 +758,7 @@
 
   // 流式：SW 每翻好一段就推过来
   chrome.runtime.onMessage.addListener((m) => {
+    if (contextLost) return;
     if (!m || m.type !== 'translate:partial' || typeof m.reqId !== 'string') return;
     const [tok, id] = m.reqId.split(':');
     if (tok !== TOKEN) return;
@@ -726,7 +774,7 @@
     const { batch } = rec;
     let res;
     try {
-      res = await chrome.runtime.sendMessage({
+      res = await sendRuntime({
         type: 'translate',
         reqId: TOKEN + ':' + rec.id,
         segments: batch.map((it) => it.ser.text),
@@ -757,6 +805,7 @@
 
   let statusTimer = 0;
   function postStatus() {
+    if (contextLost) return;
     if (statusTimer) return;
     statusTimer = setTimeout(() => {
       statusTimer = 0;
@@ -810,7 +859,9 @@
   }
 
   async function start() {
+    if (!runtimeAvailable()) return;
     settings = await PT.loadSettings();
+    if (!runtimeAvailable()) return;
     applyPaperReading();
     chrome.storage.onChanged.addListener((ch, area) => {
       if (area !== 'local' || !ch.settings) return;
@@ -832,7 +883,8 @@
     window.addEventListener('resize', () => { lastLayoutTs = now(); scheduleAnchors(true); });
     window.addEventListener('load', () => { lastLayoutTs = now(); scheduleAnchors(true); });
     // 兜底：每 1.5s 重新检测滚动容器（SPA 可能切换布局），签名不变时不会重复上报
-    setInterval(() => {
+    layoutTimer = setInterval(() => {
+      if (!runtimeAvailable()) return;
       const sc = detectScroller();
       if (sc !== scroller) { scroller = sc; if (sc) ro.observe(sc); scheduleAnchors(true); }
       else scheduleAnchors();
@@ -843,6 +895,10 @@
     post('hello', { url: location.href, title: doc.title, s: sstate(), challenge });
     scheduleAnchors(true);
   }
-  if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start, { once: true });
-  else start();
+  const begin = () => start().catch(error => {
+    if (!runtimeAvailable() || /Extension context invalidated/i.test(String(error))) stopInvalidatedContext();
+    else post('status', {error:String(error.message || error),err:1,inflight:0,total:0,done:0,sent:0});
+  });
+  if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', begin, { once: true });
+  else begin();
 })();

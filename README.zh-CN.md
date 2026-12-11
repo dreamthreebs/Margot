@@ -56,6 +56,7 @@ npx playwright install chromium
 npm run test:unit
 npm run test:options
 npm run test:lifecycle
+npm run test:invalidation
 npm run test:navigation
 npm run test:research
 npm run test:e2e

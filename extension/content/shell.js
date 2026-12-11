@@ -54,6 +54,7 @@
           throw new Error('Margot 组件未完整加载，请重新加载扩展并刷新网页。');
         }
         this.active = true;
+        this.contextLost = false;
         this.token = Math.random().toString(36).slice(2, 12);
         this.settings = await PT.loadSettings();
         this.sync = this.settings.syncScroll !== false;
@@ -206,6 +207,7 @@
   <div class="activity">
     <span class="busy" id="busy" hidden></span>
     <span class="status" id="status" data-i18n="sh.loading"></span>
+    <button id="refreshRuntime" data-i18n="sh.refreshRuntime" hidden></button>
     <span class="meter" id="meter" hidden></span>
     <button id="setkey" class="warn" data-i18n="sh.setKey" hidden></button>
     <button id="retry" data-i18n-title="sh.retry.title" data-i18n="sh.retry" hidden></button>
@@ -265,6 +267,14 @@
         const msg = PT.t('sh.confirmAll', { n: st.leftN ?? '?', chars: PT.i18n.fmtNum(st.leftChars) });
         if (window.confirm(msg)) this.send('R', 'translateAll', {});
       };
+      $('refreshRuntime').onclick = () => location.reload();
+      // Block old controls before they can call invalidated storage/runtime APIs.
+      for (const type of ['click', 'change']) this.sr.addEventListener(type, e => {
+        if (globalThis.chrome?.runtime?.id && !this.contextLost) return;
+        this.runtimeInvalidated();
+        if (e.composedPath().some(n => n?.id === 'close' || n?.id === 'refreshRuntime')) return;
+        e.preventDefault(); e.stopImmediatePropagation();
+      }, true);
       $('retry').onclick = () => this.send('R', 'retry', {});
       // 重新翻译本页：只清掉本页写入的缓存条目，再重新加载右窗格
       $('redo').onclick = async () => {
@@ -353,13 +363,26 @@
     }
 
     /* ------------------------------ 消息 ------------------------------ */
+    runtimeInvalidated() {
+      if (this.contextLost) return;
+      this.contextLost = true;
+      this.setStatus(PT.t('sh.runtimeInvalidated'), true);
+      this.$('busy').hidden = true;
+      this.$('refreshRuntime').hidden = false;
+      for (const el of this.sr.querySelectorAll('button,input,select,textarea')) {
+        if (el.id !== 'close' && el.id !== 'refreshRuntime') el.disabled = true;
+      }
+    }
+
     onMsg(e) {
       const d = e.data;
       if (!d || d.__pt !== this.token) return;
       const from = d.from;
       if (from !== 'L' && from !== 'R') return;
       if (e.source !== (this.frames[from] && this.frames[from].contentWindow)) return;
+      if (this.contextLost) return;
       switch (d.type) {
+        case 'runtimeInvalidated': return this.runtimeInvalidated();
         case 'hello': return this.onHello(from, d);
         case 'anchors': return this.onAnchors(from, d);
         case 'scroll': return this.onScroll(from, d);

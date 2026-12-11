@@ -13,6 +13,7 @@
     "icons": "node make-icons.mjs",
     "compat": "node e2e/compat.mjs",
     "test:lifecycle": "node e2e/lifecycle.mjs",
+    "test:invalidation": "node e2e/invalidation.mjs",
     "test:navigation": "node e2e/navigation.mjs",
     "test:research": "node e2e/research.mjs"
   },

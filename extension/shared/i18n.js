@@ -15,6 +15,8 @@
       'sh.paper': '纸感阅读',
       'sh.paper.title': '切换正文纸感排版（保留页面结构）',
       'sh.loading': '加载中…',
+      'sh.runtimeInvalidated': 'Margot 已重新加载，当前阅读连接已失效。请刷新网页后重新开启对读。',
+      'sh.refreshRuntime': '刷新网页',
       'sh.reloading': '重新翻译中…',
       'sh.lang.title': '目标语言',
       'sh.prov.title': '翻译引擎',
@@ -181,6 +183,8 @@
       'ui.auto': 'Auto', 'ui.zh': '中文', 'ui.en': 'English',
 
       'sh.loading': 'Loading…',
+      'sh.runtimeInvalidated': 'Margot was reloaded. Refresh this page, then reopen the reader from the Margot toolbar button.',
+      'sh.refreshRuntime': 'Refresh page',
       'sh.reloading': 'Re-translating…',
       'sh.lang.title': 'Target language',
       'sh.prov.title': 'Translation engine',

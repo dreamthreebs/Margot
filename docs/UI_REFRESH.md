@@ -24,6 +24,8 @@ The worker fingerprints the reader and worker source files with SHA-256. Source 
 
 Per-tab operations are serialized. The worker waits for asynchronous initialization, and the popup reports initialization errors. Partial construction rolls back DOM, listeners, the body-hiding style, and the split-session flag. Repeated close calls share the pending close operation.
 
+Since 0.1.1, panes also handle context loss while the old webpage stays open. Chrome can throw synchronously from `sendMessage`, before a chained `.catch()` is installed. Runtime checks and an async message wrapper stop timers, observers, pending previews and further request scheduling when that happens. The shell displays a refresh prompt and disables stale controls. Chrome clears extension session storage on reload: refresh the webpage, then explicitly reopen Margot from its toolbar button. Settings and translation caches remain intact.
+
 Internal `PT`, `__pt`, `duet` cache and DOM identifiers are kept for compatibility. The user-facing name is Margot. Keeping the installation directory unchanged preserves the unpacked extension ID and associated local settings.
 
 ## Verification
@@ -33,6 +35,7 @@ Internal `PT`, `__pt`, `duet` cache and DOM identifiers are kept for compatibili
 - `node test/e2e/research.mjs`: context, question state, window controls, layout, drag/keyboard operations and math.
 - `node test/e2e/navigation.mjs`: refresh, browser history, hashes, cross-site navigation and closing.
 - `node test/e2e/lifecycle.mjs`: missing dependencies, partial failure, concurrent toggles, safe close/retry, source changes and real extension reload.
+- `node test/e2e/invalidation.mjs`: leave the old reader open after extension reload, scroll and mutate its document, check for uncaught errors, then refresh and reopen. Also inject synchronous exceptions and rejected promises, verifying that invalidated requests stop after one call.
 
 Tests use isolated browser profiles and mock endpoints. Lifecycle tests copy the extension to a temporary directory and remove the copy and profile on completion.
 
